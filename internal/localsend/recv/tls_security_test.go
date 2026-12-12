@@ -61,10 +61,13 @@ func TestFileReceiver_HTTPSRequiresClientCertificate(t *testing.T) {
 		t.Fatal("HTTPS receiver accepted a client without a certificate")
 	}
 
-	withCert := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
-		InsecureSkipVerify: true,
-		Certificates:       []tls.Certificate{clientCert},
-	}}}
+	withCert := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true,
+			Certificates:       []tls.Certificate{clientCert},
+		},
+	}}
 	resp, err := withCert.Get(fmt.Sprintf("https://%s/api/localsend/v2/info", addr))
 	if err != nil {
 		t.Fatalf("HTTPS receiver rejected certificate-bearing client: %v", err)
@@ -129,10 +132,13 @@ func TestFileReceiver_HTTPSVerifiesClaimedFingerprintAgainstClientCert(t *testin
 	}
 	addr := fr.ListenAddr()
 
-	withCert := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
-		InsecureSkipVerify: true,
-		Certificates:       []tls.Certificate{clientCert},
-	}}}
+	withCert := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true,
+			Certificates:       []tls.Certificate{clientCert},
+		},
+	}}
 
 	// 1. /prepare-upload claiming another device's fingerprint must be rejected with 403.
 	spoofedReq := models.PreUploadReq{

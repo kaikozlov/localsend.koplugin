@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 official_ref="${OFFICIAL_LOCALSEND_REF:-e81861cbb444a423a86262b2731c917ba7ed2eaf}"
 rust_image="${OFFICIAL_RUST_IMAGE:-rust:slim-bookworm}"
-dev_image="${KOPLUGIN_DEV_IMAGE:-ghcr.io/kaikozlov/koplugin-dev:v2026.07.1_3}"
+dev_image="${KOPLUGIN_DEV_IMAGE:-ghcr.io/kaikozlov/koplugin-dev:v2026.07.1_4}"
 temporary_checkout=""
 binary_volume=""
 
