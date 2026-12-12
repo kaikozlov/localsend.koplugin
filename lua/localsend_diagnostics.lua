@@ -349,8 +349,6 @@ local function buildDiagnosticRecvArgs(instance)
         constants.TRANSFER_LOG_FILE,
         "--port",
         tostring(instance.port or constants.DEFAULT_PORT),
-        "--control-socket",
-        constants.CONTROL_SOCKET_FILE,
     }
     table.insert(args, "-n")
     table.insert(args, instance.device_name ~= "" and instance.device_name or "KOReader")

@@ -446,8 +446,6 @@ function M.start(instance, silent, options)
         constants.TRANSFER_LOG_FILE,
         "--port",
         tostring(instance.port or constants.DEFAULT_PORT),
-        "--control-socket",
-        constants.CONTROL_SOCKET_FILE,
     }
 
     -- Always pass device name (default to "KOReader" if not set)

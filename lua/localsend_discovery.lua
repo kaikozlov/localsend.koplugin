@@ -169,8 +169,6 @@ function M.scanDevices(callback, options)
         tostring(constants.LEGACY_SCAN_TIMEOUT_SECONDS),
         "--port",
         tostring(ServerState.scan_port),
-        "--control-socket",
-        constants.CONTROL_SOCKET_FILE,
         "--https=" .. tostring(options.use_https ~= false),
         "--devname",
         options.device_name and options.device_name ~= "" and options.device_name or "KOReader",

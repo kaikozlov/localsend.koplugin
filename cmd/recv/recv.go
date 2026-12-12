@@ -382,5 +382,5 @@ func init() {
 	Cmd.PersistentFlags().StringSliceVar(&stunServers, "stun-servers", nil, "Custom STUN servers for WebRTC (e.g., stun:stun.example.com:3478). Defaults to Google STUN servers if not set.")
 	Cmd.PersistentFlags().StringVar(&signalingIDFile, "signaling-id-file", "", "Write WebRTC signaling client ID to this file (for self-filtering in scan)")
 	Cmd.PersistentFlags().IntVar(&listenPort, "port", 53317, "LocalSend listener and discovery port")
-	Cmd.PersistentFlags().StringVar(&controlSocket, "control-socket", "", "private backend socket (defaults to a per-user, per-port temporary directory)")
+	Cmd.PersistentFlags().StringVar(&controlSocket, "control-socket", "", "private backend socket (defaults to a per-user, per-port control endpoint)")
 }

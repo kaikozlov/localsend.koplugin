@@ -228,6 +228,17 @@ describe("start() function", function()
             instance:start()
             assert.is_true(firewall_opened)
         end)
+
+        it("should omit --control-socket so the backend uses its default control endpoint", function()
+            local instance = make_instance()
+            instance.clearTransferLog = function() end
+            instance.openFirewall = function() end
+            instance:start()
+            local cmd = helper.find_execute_call("recv")
+            assert.is_not_nil(cmd)
+            assert.is_nil(cmd:find("--control-socket", 1, true))
+            assert.is_nil(cmd:find("localsend-control", 1, true))
+        end)
     end)
 
     describe("on successful start", function()

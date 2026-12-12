@@ -20,9 +20,6 @@ M.LAST_SEND_EVIDENCE_FILE = "/tmp/localsend_last_send.json"
 M.SCAN_OUTPUT_FILE = "/tmp/localsend_scan.json"
 M.SCAN_LOG_FILE = "/tmp/localsend_scan.log"
 
--- Receiver and temporary discovery backend share one private local endpoint.
-M.CONTROL_SOCKET_FILE = "/tmp/localsend-control/control.sock"
-
 -- Polling intervals (seconds)
 M.RECEIVER_POLL_INTERVAL = 2
 M.SERVER_RESTART_INITIAL_DELAY = 2

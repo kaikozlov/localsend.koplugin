@@ -213,7 +213,7 @@ describe("localsend_discovery", function()
     end)
 
     describe("scan lifecycle", function()
-        local discovery, constants, s, files, running, queued, holds
+        local discovery, constants, s, files, running, queued, holds, launched_cmd
         local firewall, old_acquire, old_release, old_remove, old_execute
         local result, failure, calls
 
@@ -221,7 +221,7 @@ describe("localsend_discovery", function()
             constants = require("localsend_constants")
             s = require("localsend_state").ServerState
             files, running, queued = {}, {}, {}
-            holds = {}
+            holds, launched_cmd = {}, nil
             result, failure, calls = nil, nil, 0
             firewall = require("localsend_firewall")
             old_acquire, old_release = firewall.acquire, firewall.release
@@ -239,6 +239,7 @@ describe("localsend_discovery", function()
             end
             os.execute = function(command)
                 if not command:find("kill", 1, true) then
+                    launched_cmd = command
                     files[constants.SCAN_OUTPUT_FILE .. ".pid"] = "4242"
                     files[constants.SCAN_OUTPUT_FILE .. ".supervisor"] = "4243"
                     running[4242], running[4243] = true, true
@@ -380,6 +381,13 @@ describe("localsend_discovery", function()
             assert.is_true(s.scan_in_progress)
             assert.is_true(running[4242])
             assert.is_true(holds.scan)
+        end)
+
+        it("omits --control-socket so the scanner uses the backend default endpoint", function()
+            discovery.scanDevices(callback)
+            assert.is_not_nil(launched_cmd)
+            assert.is_nil(launched_cmd:find("--control-socket", 1, true))
+            assert.is_nil(launched_cmd:find("localsend-control", 1, true))
         end)
     end)
 end)

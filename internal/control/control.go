@@ -26,11 +26,6 @@ var (
 
 const maxMessageBytes = 1 << 20
 
-// DefaultPath separates users and configured ports, including standalone CLI use.
-func DefaultPath(port int) string {
-	return filepath.Join(os.TempDir(), fmt.Sprintf("localsend-%d-%d", os.Getuid(), port), "control.sock")
-}
-
 type ScanFunc func(context.Context, localsend.ScanOptions) (map[string]models.Announcement, error)
 
 type response struct {
@@ -58,11 +53,21 @@ func checkDirectory(dir string) error {
 	return nil
 }
 
-// Listen reserves ownership before the network receiver starts. The parent must
-// be private and owned by this user; never chmod or replace another user's path.
+// Listen reserves ownership before the network receiver starts. For filesystem
+// sockets, the parent must be private and owned by this user; never chmod or
+// replace another user's path. On Linux, "@..." names use the abstract socket
+// namespace with SO_PEERCRED verification instead of filesystem state.
 func Listen(path string) (*Server, error) {
+	if isAbstractPath(path) {
+		return listenAbstract(path)
+	}
 	dir := filepath.Dir(path)
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := os.Mkdir(dir, 0700); err == nil {
+		// Clear any inherited setgid bit when created inside a setgid parent.
+		if err := os.Chmod(dir, 0700); err != nil {
+			return nil, fmt.Errorf("secure control directory: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("create control directory: %w", err)
 	}
 	if err := checkDirectory(dir); err != nil {
@@ -111,7 +116,9 @@ func Listen(path string) (*Server, error) {
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		_ = s.listener.Close()
-		_ = s.lock.Close()
+		if s.lock != nil {
+			_ = s.lock.Close()
+		}
 	})
 }
 
@@ -144,6 +151,9 @@ func (s *Server) Serve(ctx context.Context, scan ScanFunc) error {
 
 func (s *Server) serveConnection(parent context.Context, conn net.Conn, scan ScanFunc) {
 	defer func() { _ = conn.Close() }()
+	if err := verifyPeerCred(conn); err != nil {
+		return
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -179,17 +189,32 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn, scan Sca
 // Scan only reports ErrUnavailable when no socket accepted the connection. A
 // backend failure after connection must not silently create a competing server.
 func Scan(ctx context.Context, path string, options localsend.ScanOptions) (map[string]models.Announcement, error) {
-	if err := checkDirectory(filepath.Dir(path)); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrUnavailable
+	var (
+		conn net.Conn
+		err  error
+	)
+	if isAbstractPath(path) {
+		conn, err = dialAbstract(ctx, path)
+	} else {
+		if err := checkDirectory(filepath.Dir(path)); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, ErrUnavailable
+			}
+			return nil, err
 		}
-		return nil, err
+		conn, err = (&net.Dialer{}).DialContext(ctx, "unix", path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+				return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+			}
+			return nil, err
+		}
+		if err := verifyPeerCred(conn); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
 	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
-			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
-		}
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()

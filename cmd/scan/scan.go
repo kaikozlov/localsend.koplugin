@@ -294,5 +294,5 @@ func init() {
 	Cmd.PersistentFlags().StringVar(&devName, "devname", "", "device name to display to other peers")
 	Cmd.PersistentFlags().IntVar(&port, "port", 53317, "LocalSend listener and discovery port")
 	Cmd.PersistentFlags().BoolVar(&supportHTTPS, "https", true, "use HTTPS for a temporary discovery-only backend")
-	Cmd.PersistentFlags().StringVar(&controlSocket, "control-socket", "", "private backend socket (defaults to a per-user, per-port temporary directory)")
+	Cmd.PersistentFlags().StringVar(&controlSocket, "control-socket", "", "private backend socket (defaults to a per-user, per-port control endpoint)")
 }
