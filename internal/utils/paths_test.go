@@ -373,3 +373,21 @@ func TestIsFolderTransfer(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeFilename_ComposesNFDToNFC(t *testing.T) {
+	// Korean "오삐한테" in NFD (decomposed jamo, as sent by macOS APFS/HFS+)
+	nfdKorean := "\u110B\u1169\u1108\u1175\u1112\u1161\u11AB\u1110\u1166"
+	nfcKorean := "오삐한테"
+	if nfdKorean == nfcKorean {
+		t.Fatal("test setup failed: NFD and NFC strings should differ")
+	}
+	if got := NormalizeFilename("dir/" + nfdKorean + ".epub"); got != "dir/"+nfcKorean+".epub" {
+		t.Fatalf("NormalizeFilename(Korean NFD) = %q; want %q", got, "dir/"+nfcKorean+".epub")
+	}
+
+	nfdLatin := "re\u0301sume\u0301.pdf"
+	nfcLatin := "résumé.pdf"
+	if got, err := SanitizeRelativePath("Books/" + nfdLatin); err != nil || got != filepath.Join("Books", nfcLatin) {
+		t.Fatalf("SanitizeRelativePath(Latin NFD) = (%q, %v); want (%q, nil)", got, err, filepath.Join("Books", nfcLatin))
+	}
+}

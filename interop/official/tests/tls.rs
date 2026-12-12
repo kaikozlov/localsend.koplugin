@@ -190,6 +190,7 @@ async fn official_client_registers_over_mtls_with_go_https_receiver() {
 
     let mut payload = crate::common::sender_info();
     payload.protocol = ProtocolType::Https;
+    payload.fingerprint = sender.fingerprint.clone();
     let registered = client
         .register(ProtocolType::Https, HOST, PORT, payload)
         .await
@@ -218,6 +219,89 @@ async fn official_client_registers_over_mtls_with_go_https_receiver() {
         result.is_err(),
         "register with a wrong pinned fingerprint must fail"
     );
+
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+}
+
+// Mirrors LocalSend v1.19.1's test_prepare_upload_rejected_when_claim_disagrees_with_cert:
+// over mTLS, claiming another device's fingerprint must be rejected with 403,
+// while a lowercase claim of the client's own cert fingerprint is accepted.
+#[tokio::test]
+async fn go_https_receiver_rejects_mismatched_claimed_fingerprint_on_prepare_upload() {
+    let receive_dir = tempfile::tempdir().unwrap();
+    let expected_fingerprint =
+        std::env::var("GO_RECEIVER_FINGERPRINT").expect("GO_RECEIVER_FINGERPRINT must be set");
+
+    let binary = std::env::var("LOCALSEND_BIN").expect("LOCALSEND_BIN must point to Go binary");
+    let mut command = Command::new(&binary);
+    command.args([
+        "recv",
+        "--https=true",
+        "--webrtc=false",
+        "--devname",
+        "GoHttpsClaimReceiver",
+        "--dir",
+    ]);
+    command.arg(receive_dir.path());
+    command.kill_on_drop(true);
+    let mut child = command.spawn().expect("failed to start Go receiver");
+
+    for _ in 0..100 {
+        if let Some(status) = child.try_wait().unwrap() {
+            let _ = child.start_kill();
+            panic!("Go HTTPS receiver exited before listening: {status}");
+        }
+        if tokio::net::TcpStream::connect((HOST, PORT)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let sender = cert::generate_self_signed().unwrap();
+    let impersonated = cert::generate_self_signed().unwrap();
+    let client = LsHttpClientV2::try_new(
+        &sender.private_key_pem,
+        &sender.certificate_pem,
+        Some(expected_fingerprint),
+        None,
+    )
+    .unwrap();
+
+    let files = [crate::common::file_dto("file-1", "a.txt", 5)];
+    let mut spoofed = crate::common::prepare_upload_request(&files);
+    spoofed.info.protocol = ProtocolType::Https;
+    spoofed.info.fingerprint = impersonated.fingerprint;
+
+    let result = client
+        .prepare_upload(
+            ProtocolType::Https,
+            HOST,
+            PORT,
+            None,
+            spoofed,
+            None,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+    crate::common::assert_status(result, 403);
+
+    let mut matching = crate::common::prepare_upload_request(&files);
+    matching.info.protocol = ProtocolType::Https;
+    matching.info.fingerprint = sender.fingerprint.to_lowercase();
+
+    client
+        .prepare_upload(
+            ProtocolType::Https,
+            HOST,
+            PORT,
+            None,
+            matching,
+            None,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .expect("lowercase claim of own client certificate fingerprint must be accepted");
 
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;

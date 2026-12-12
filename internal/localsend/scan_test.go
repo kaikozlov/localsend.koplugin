@@ -1113,14 +1113,72 @@ func TestDiscovererPutDiscovered_DedupesChannelsByFingerprint(t *testing.T) {
 		Port:       53317,
 	}
 	d.PutDiscovered("192.168.1.20", base)
+	d.PutDiscovered("fd00::20", base)
+
+	got := d.DiscoveredSince(time.Time{})
+	if len(got) != 1 {
+		t.Fatalf("discovered targets = %d; want one fingerprint-deduped device: %#v", len(got), got)
+	}
+	if _, ok := got["fd00::20"]; !ok {
+		t.Fatalf("best channel = %#v; want global/ULA IPv6 channel", got)
+	}
+}
+
+func TestDiscovererPutDiscovered_PrefersIPv4OverLinkLocalIPv6(t *testing.T) {
+	d := &Discoverer{discovered: make(map[string]discoveryEntry), mu: &sync.RWMutex{}}
+	base := models.Announcement{
+		DeviceInfo: models.DeviceInfo{Alias: "Peer", Version: "2.2", Fingerprint: "same-device"},
+		Protocol:   "https",
+		Port:       53317,
+	}
+	d.PutDiscovered("192.168.1.20", base)
 	d.PutDiscovered("fe80::20%wlan0", base)
 
 	got := d.DiscoveredSince(time.Time{})
 	if len(got) != 1 {
 		t.Fatalf("discovered targets = %d; want one fingerprint-deduped device: %#v", len(got), got)
 	}
+	if _, ok := got["192.168.1.20"]; !ok {
+		t.Fatalf("best channel = %#v; want IPv4 over link-local IPv6", got)
+	}
+}
+
+func TestDiscovererPutDiscovered_KeepsLinkLocalOnlyDevice(t *testing.T) {
+	d := &Discoverer{discovered: make(map[string]discoveryEntry), mu: &sync.RWMutex{}}
+	base := models.Announcement{
+		DeviceInfo: models.DeviceInfo{Alias: "Peer", Version: "2.2", Fingerprint: "link-local-only"},
+		Protocol:   "https",
+		Port:       53317,
+	}
+	d.PutDiscovered("fe80::20%wlan0", base)
+
+	got := d.DiscoveredSince(time.Time{})
 	if _, ok := got["fe80::20%wlan0"]; !ok {
-		t.Fatalf("best channel = %#v; want scoped IPv6 channel", got)
+		t.Fatalf("best channel = %#v; want link-local fallback when no other channel exists", got)
+	}
+}
+
+func TestAddressPreference_MatchesLocalSendV1191(t *testing.T) {
+	cases := []struct {
+		host string
+		want int
+	}{
+		{"2001:db8::1", 2},
+		{"fc00::1", 2},
+		{"fd12:3456::1", 2},
+		{"192.168.0.10", 1},
+		{"::ffff:192.168.0.10", 1},
+		{"fe80::1%wlan0", 0},
+		{"febf::1%eth0", 0},
+		{"::1", 0},
+		{"::", 0},
+		{"ff02::1", 0},
+		{"localhost", 0},
+	}
+	for _, tc := range cases {
+		if got := addressPreference(tc.host); got != tc.want {
+			t.Errorf("addressPreference(%q) = %d; want %d", tc.host, got, tc.want)
+		}
 	}
 }
 

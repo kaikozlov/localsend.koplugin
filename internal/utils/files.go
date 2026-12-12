@@ -104,8 +104,13 @@ func createUniqueFileFrom(dir, filename string, startSuffix int) (*os.File, stri
 		startSuffix = 1
 	}
 
-	ext := filepath.Ext(filename)
-	name := strings.TrimSuffix(filename, ext)
+	// A leading dot (e.g. ".bashrc") is part of a hidden filename, not an
+	// extension. Preserve extension case (e.g. "Photo.JPG" -> "Photo (1).JPG").
+	name, ext := filename, ""
+	if dot := strings.LastIndexByte(filename, '.'); dot > 0 {
+		name = filename[:dot]
+		ext = filename[dot:]
+	}
 	for i := startSuffix; i <= MaxUniquePathAttempts; i++ {
 		newFilename := fmt.Sprintf("%s (%d)%s", name, i, ext)
 		path := filepath.Join(dir, newFilename)

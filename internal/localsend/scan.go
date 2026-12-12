@@ -797,6 +797,33 @@ func discoveryChannelKey(host, protocol string, port int) string {
 	return host + "|" + protocol + "|" + strconv.Itoa(port)
 }
 
+// addressPreference ranks channel address scopes to match LocalSend v1.19.1:
+//
+//   - 2: global (2000::/3) and unique-local (fc00::/7) IPv6
+//   - 1: IPv4, including IPv4-mapped IPv6
+//   - 0: link-local IPv6 (fe80::/10) and any other special or unparsable host
+//
+// Link-local IPv6 comes after IPv4 because networks like phone hotspots often
+// fail to deliver link-local traffic back while IPv4 works reliably.
+func addressPreference(host string) int {
+	addr, err := netip.ParseAddr(strings.Split(host, "%")[0])
+	if err != nil {
+		return 0
+	}
+	if addr.Is4() || addr.Is4In6() {
+		return 1
+	}
+	if addr.Is6() {
+		raw := addr.As16()
+		global := raw[0]&0xe0 == 0x20
+		uniqueLocal := raw[0]&0xfe == 0xfc
+		if global || uniqueLocal {
+			return 2
+		}
+	}
+	return 0
+}
+
 func bestDiscoveryChannel(channels map[string]discoveryChannel, since time.Time) (discoveryChannel, bool) {
 	var best discoveryChannel
 	found := false
@@ -808,12 +835,10 @@ func bestDiscoveryChannel(channels map[string]discoveryChannel, since time.Time)
 			best, found = channel, true
 			continue
 		}
-		ip := net.ParseIP(strings.Split(channel.host, "%")[0])
-		bestIP := net.ParseIP(strings.Split(best.host, "%")[0])
-		isV6 := ip != nil && ip.To4() == nil
-		bestV6 := bestIP != nil && bestIP.To4() == nil
-		if isV6 != bestV6 {
-			if isV6 {
+		pref := addressPreference(channel.host)
+		bestPref := addressPreference(best.host)
+		if pref != bestPref {
+			if pref > bestPref {
 				best = channel
 			}
 			continue

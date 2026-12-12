@@ -133,6 +133,7 @@ func (c *trackedUploadConn) SetWriteDeadline(deadline time.Time) error {
 
 const (
 	requestTimeout             = 30 * time.Second
+	pinnedConnectTimeout       = 5 * time.Second
 	maxControlResponseBytes    = 1 << 20
 	maxUploadAttempts          = 3
 	uploadConcurrency          = 2
@@ -141,6 +142,13 @@ const (
 	uploadDeadlineRefresh      = 10 * time.Second
 )
 
+func dialPinned(addr string, timeout time.Duration) (net.Conn, error) {
+	if timeout <= 0 || timeout > pinnedConnectTimeout {
+		timeout = pinnedConnectTimeout
+	}
+	return fasthttp.DialDualStackTimeout(addr, timeout)
+}
+
 func NewForwardSender() *ForwardSender {
 	return &ForwardSender{
 		baseSender: baseSender{
@@ -148,7 +156,7 @@ func NewForwardSender() *ForwardSender {
 			tokens: make(map[string]string),
 		},
 		remotePort:        constants.DefaultPortStr,
-		httpClient:        &fasthttp.Client{MaxResponseBodySize: maxControlResponseBytes, DialDualStack: true},
+		httpClient:        &fasthttp.Client{MaxResponseBodySize: maxControlResponseBytes, DialDualStack: true, DialTimeout: dialPinned},
 		uploadClient:      newUploadClient(nil, false),
 		activeUploadConns: make(map[*trackedUploadConn]struct{}),
 	}
@@ -170,13 +178,7 @@ func newUploadClient(tlsConfig *tls.Config, https bool) *fasthttp.Client {
 }
 
 func (fsp *ForwardSender) trackUploadDial(addr string, timeout time.Duration) (net.Conn, error) {
-	var conn net.Conn
-	var err error
-	if timeout > 0 {
-		conn, err = fasthttp.DialDualStackTimeout(addr, timeout)
-	} else {
-		conn, err = fasthttp.DialDualStack(addr)
-	}
+	conn, err := dialPinned(addr, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +214,8 @@ func (fsp *ForwardSender) Init(target *models.DeviceInfo, https bool) error {
 	// a previous target or transfer.
 	fsp.closeActiveUploads()
 	fsp.abort.Store(false)
-	fsp.session = ""
 	fsp.activeUploadMu.Lock()
+	fsp.session = ""
 	fsp.activeUploadConns = make(map[*trackedUploadConn]struct{})
 	fsp.activeUploadMu.Unlock()
 	fsp.remote = target
@@ -244,7 +246,7 @@ func (fsp *ForwardSender) Init(target *models.DeviceInfo, https bool) error {
 	}
 	localInfo := models.NewDeviceInfo(alias, fingerprint)
 	fsp.local = &localInfo
-	fsp.httpClient = &fasthttp.Client{MaxResponseBodySize: maxControlResponseBytes, TLSConfig: clientTLSConfig, DialDualStack: true}
+	fsp.httpClient = &fasthttp.Client{MaxResponseBodySize: maxControlResponseBytes, TLSConfig: clientTLSConfig, DialDualStack: true, DialTimeout: dialPinned}
 	fsp.uploadClient = newUploadClient(clientTLSConfig, https)
 	fsp.uploadClient.DialTimeout = fsp.trackUploadDial
 
@@ -307,7 +309,9 @@ func (fsp *ForwardSender) preUploadReq() error {
 		return fmt.Errorf("failed to decode pre-upload response: %w", err)
 	}
 
+	fsp.activeUploadMu.Lock()
 	fsp.session = respMeta.SessionId
+	fsp.activeUploadMu.Unlock()
 	fsp.tokens = respMeta.Tokens
 
 	return nil
@@ -332,8 +336,11 @@ func (fsp *ForwardSender) sendFile(fid string, ftoken string) error {
 	// prepare request
 	fsp.prepareUri(req, constants.UploadPath)
 	req.Header.SetMethod(fiber.MethodPost)
+	fsp.activeUploadMu.Lock()
+	sessionID := fsp.session
+	fsp.activeUploadMu.Unlock()
 	req.URI().QueryArgs().Add("token", ftoken)
-	req.URI().QueryArgs().Add("sessionId", fsp.session)
+	req.URI().QueryArgs().Add("sessionId", sessionID)
 	req.URI().QueryArgs().Add("fileId", fid)
 	if fmeta.Content != nil {
 		req.SetBodyRaw(fmeta.Content)
@@ -375,6 +382,9 @@ func (fsp *ForwardSender) sendFileWithRetry(fid string, ftoken string) error {
 }
 
 func (fsp *ForwardSender) Start() error {
+	if fsp.abort.Load() {
+		return errors.New("upload canceled")
+	}
 	err := fsp.preUploadReq()
 	if errors.Is(err, constants.ErrFinished) && fsp.files.IsMessage() {
 		slog.Info("Message delivered")
@@ -382,6 +392,14 @@ func (fsp *ForwardSender) Start() error {
 	}
 	if err != nil {
 		return fmt.Errorf("pre-upload failed: %w", err)
+	}
+	// If Cancel() raced with prepare-upload before sessionId was known,
+	// send the remote /cancel now instead of starting uploads or returning nil.
+	if fsp.abort.Load() {
+		if cancelErr := fsp.Cancel(); cancelErr != nil {
+			slog.Warn("Failed to cancel remote session after local cancel", "error", cancelErr)
+		}
+		return errors.New("upload canceled")
 	}
 
 	// Match LocalSend 1.18's native HTTP scheduler: upload up to two files in
@@ -429,6 +447,9 @@ func (fsp *ForwardSender) Start() error {
 		}
 		return fmt.Errorf("failed to send %d file(s): %w", len(errs), errs[0])
 	}
+	if fsp.abort.Load() {
+		return errors.New("upload canceled")
+	}
 
 	return nil
 }
@@ -440,7 +461,10 @@ func (fsp *ForwardSender) Cancel() error {
 	fsp.abort.Store(true)
 	fsp.closeActiveUploads()
 
-	if fsp.session == "" {
+	fsp.activeUploadMu.Lock()
+	sessionID := fsp.session
+	fsp.activeUploadMu.Unlock()
+	if sessionID == "" {
 		return nil
 	}
 	req := fasthttp.AcquireRequest()
@@ -451,7 +475,7 @@ func (fsp *ForwardSender) Cancel() error {
 
 	fsp.prepareUri(req, constants.CancelPath)
 	req.Header.SetMethod(fiber.MethodPost)
-	req.URI().QueryArgs().Add("sessionId", fsp.session)
+	req.URI().QueryArgs().Add("sessionId", sessionID)
 	if err := fsp.httpClient.DoTimeout(req, response, requestTimeout); err != nil {
 		return err
 	}

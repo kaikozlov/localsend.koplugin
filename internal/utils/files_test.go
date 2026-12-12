@@ -205,6 +205,33 @@ func TestCreateUniqueFile_NoExtension_AppendsNumberCorrectly(t *testing.T) {
 	}
 }
 
+func TestCreateUniqueFile_PreservesDotfilesAndExtensionCase(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{name: ".bashrc", want: ".bashrc (1)"},
+		{name: ".config.json", want: ".config (1).json"},
+		{name: "Photo.JPG", want: "Photo (1).JPG"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(tmpDir, tc.name), []byte("existing"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			file, path, err := CreateUniqueFile(tmpDir, tc.name)
+			if err != nil {
+				t.Fatalf("CreateUniqueFile(%q) failed: %v", tc.name, err)
+			}
+			_ = file.Close()
+			if got := filepath.Base(path); got != tc.want {
+				t.Fatalf("CreateUniqueFile(%q) created %q; want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestCreateUniqueFile_UsesOEXCL_AtomicCreation verifies atomic file creation
 // using O_EXCL flag (prevents race conditions).
 func TestCreateUniqueFile_UsesOEXCL_AtomicCreation(t *testing.T) {

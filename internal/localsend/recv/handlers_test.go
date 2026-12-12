@@ -1067,3 +1067,75 @@ func TestRegisterHandler_EmptyBody_Returns400(t *testing.T) {
 		t.Errorf("Status = %d; want 400 for empty body", resp.StatusCode)
 	}
 }
+
+func TestRegisterAndNonceHandlers_RejectBodiesOver64KiBWith413(t *testing.T) {
+	fr := newTestReceiver()
+
+	app := fiber.New()
+	app.Post(constants.RegisterPath, fr.registerHandler)
+	app.Post(constants.NoncePathV3, fr.nonceExchangeHandler)
+
+	oversized := append([]byte(`{"nonce":"`), bytes.Repeat([]byte("a"), 64*1024)...)
+	oversized = append(oversized, []byte(`"}`)...)
+
+	for _, route := range []string{constants.RegisterPath, constants.NoncePathV3} {
+		req := httptest.NewRequest("POST", route, bytes.NewReader(oversized))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("%s request failed: %v", route, err)
+		}
+		if resp.StatusCode != fiber.StatusRequestEntityTooLarge {
+			t.Errorf("%s oversized body status = %d; want 413", route, resp.StatusCode)
+		}
+	}
+}
+
+func TestPreUploadHandler_NormalizesNFDFilenamesToNFC(t *testing.T) {
+	fr := newTestReceiver()
+
+	app := fiber.New()
+	app.Post(constants.PreuploadPath, fr.preUploadHandler)
+
+	nfdName := "dir/\u110B\u1169\u1108\u1175\u1112\u1161\u11AB\u1110\u1166.epub"
+	nfcName := "dir/오삐한테.epub"
+	reqPayload := models.PreUploadReq{
+		Info: &models.SenderInfo{
+			DeviceInfo: models.DeviceInfo{Alias: "Mac", Version: "2.2", Fingerprint: "mac-fp"},
+			Port:       53317,
+			Protocol:   "http",
+		},
+		Files: models.FileMetas{
+			"file-1": {Id: "file-1", Filename: nfdName, Size: 10, FileMIME: "application/epub+zip"},
+		},
+	}
+	body, err := json.Marshal(reqPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("POST", constants.PreuploadPath, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("prepare-upload request failed: %v", err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("prepare-upload status = %d; want 200", resp.StatusCode)
+	}
+	var preResp models.PreUploadResp
+	if err := json.NewDecoder(resp.Body).Decode(&preResp); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := fr.sessman.GetSession(preResp.SessionId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, ok := sess.GetFileMeta("file-1")
+	if !ok {
+		t.Fatal("missing file-1 metadata in session")
+	}
+	if meta.Filename != nfcName {
+		t.Fatalf("session filename = %q; want NFC %q", meta.Filename, nfcName)
+	}
+}

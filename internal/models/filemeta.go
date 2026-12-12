@@ -33,8 +33,8 @@ type FileMeta struct {
 
 // MaxMessageBytes is the largest text sent as a message: the preview of a
 // single text file, which LocalSend receivers show without downloading it.
-// Longer text is sent as a plain .txt file.
-const MaxMessageBytes = 64_000
+// Matches LocalSend v1.19.1 (16 KiB); longer text is sent as a plain .txt file.
+const MaxMessageBytes = 16 * 1024
 
 // GenTextFileMeta describes text sent in place of files, named and typed as
 // LocalSend clients name text messages.

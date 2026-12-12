@@ -19,9 +19,8 @@ directory, so the suite is self-contained and does not depend on anything under
 specific local checkout, or set `OFFICIAL_LOCALSEND_REF` while testing an
 upstream revision.
 
-The default native authority is LocalSend `main` at
-`92e133aa43869e94d394fd04fa70c50a0f796a64` (2026-10-30), which is unreleased
-work after the 1.18.2 release; the app still declares version `1.18.2+64`.
+The default native authority is LocalSend `v1.19.1` at
+`e81861cbb444a423a86262b2731c917ba7ed2eaf`.
 
 ## Coverage
 

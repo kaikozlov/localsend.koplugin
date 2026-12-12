@@ -409,3 +409,79 @@ async fn go_receiver_does_not_count_missing_pin_as_failed_attempt() {
 
     process.stop().await;
 }
+
+// Mirrors LocalSend v1.19.1's test_oversized_json_body_is_refused: small JSON
+// routes reject payloads larger than 64 KiB with 413 Payload Too Large.
+#[tokio::test]
+async fn go_receiver_rejects_oversized_json_bodies_with_413() {
+    let receive_dir = tempfile::tempdir().unwrap();
+    let process = start_receiver(receive_dir.path(), None).await;
+    let client = localsend::reqwest::Client::new();
+
+    for route in ["v2/register", "v3/nonce"] {
+        let url = format!("http://{HOST}:{PORT}/api/localsend/{route}");
+
+        let small = client
+            .post(&url)
+            .body(format!(r#"{{"nonce":"{}"}}"#, "!".repeat(1024)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(small.status().as_u16(), 400, "{route}");
+
+        let oversized = client
+            .post(&url)
+            .body(format!(r#"{{"nonce":"{}"}}"#, "!".repeat(64 * 1024)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(oversized.status().as_u16(), 413, "{route}");
+    }
+
+    process.stop().await;
+}
+
+// Mirrors LocalSend v1.19.1's test_prepare_upload_normalizes_file_names_to_nfc:
+// macOS NFD filenames are normalized to NFC on receipt and saved as NFC.
+#[tokio::test]
+async fn go_receiver_normalizes_nfd_filename_to_nfc() {
+    let receive_dir = tempfile::tempdir().unwrap();
+    let process = start_receiver(receive_dir.path(), None).await;
+    let client = official_client();
+
+    let nfd = "dir/\u{110B}\u{1169}\u{1108}\u{1175}\u{1112}\u{1161}\u{11AB}\u{1110}\u{1166}.txt";
+    let payload = b"nfc-body".to_vec();
+    let file = file_dto("nfc-file", nfd, payload.len() as u64);
+
+    let prepared = client
+        .prepare_upload(
+            ProtocolType::Http,
+            HOST,
+            PORT,
+            None,
+            prepare_upload_request(&[file]),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .response
+        .unwrap();
+
+    upload_bytes(
+        &client,
+        &prepared.session_id,
+        "nfc-file",
+        &prepared.files["nfc-file"],
+        payload.clone(),
+    )
+    .await
+    .unwrap();
+
+    let saved = tokio::fs::read(receive_dir.path().join("dir/오삐한테.txt"))
+        .await
+        .expect("receiver did not save NFD upload under its NFC filename");
+    assert_eq!(saved, payload);
+
+    process.stop().await;
+}

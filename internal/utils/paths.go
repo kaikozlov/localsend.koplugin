@@ -5,7 +5,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
+
+// NormalizeFilename converts a filename or protocol path to Unicode NFC so
+// decomposed names from macOS (e.g. Korean jamo or combining accents) match
+// Linux/Windows expectations across filtering, routing, deduplication, and logs.
+func NormalizeFilename(name string) string {
+	return norm.NFC.String(name)
+}
 
 var (
 	ErrAbsolutePath  = errors.New("absolute paths not allowed")
@@ -28,6 +37,8 @@ func SanitizeRelativePath(filename string) (string, error) {
 	if filename == "" {
 		return "", ErrEmptyPath
 	}
+
+	filename = NormalizeFilename(filename)
 
 	// Convert protocol separators (/) to OS-specific
 	osPath := filepath.FromSlash(filename)
@@ -76,6 +87,7 @@ func ToProtocolPath(osPath string) string {
 //   - If unsafe, fall back to just the base filename
 //   - Reject completely invalid results
 func SanitizePathWithFallback(filename string) (string, error) {
+	filename = NormalizeFilename(filename)
 	sanitizedPath, err := SanitizeRelativePath(filename)
 	if err != nil {
 		// Fall back to base filename only if path is unsafe

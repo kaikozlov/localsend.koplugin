@@ -126,9 +126,8 @@ func TestCreateUniqueFile(t *testing.T) {
 		}
 		defer func() { _ = file.Close() }()
 
-		// filepath.Ext(".gitignore") returns ".gitignore" (whole name is extension)
-		// So name becomes "" and ext is ".gitignore", resulting in " (1).gitignore"
-		expected := filepath.Join(dir, " (1).gitignore")
+		// A leading dot belongs to a hidden filename, not an extension (matches LocalSend v1.19.1).
+		expected := filepath.Join(dir, ".gitignore (1)")
 		if path != expected {
 			t.Errorf("expected %q, got %q", expected, path)
 		}

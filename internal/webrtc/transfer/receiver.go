@@ -983,6 +983,9 @@ func (r *RTCReceiver) handleFileList(_ interface{}, msgType string, data []byte)
 		return
 	}
 
+	for i := range fileListMsg.Files {
+		fileListMsg.Files[i].FileName = utils.NormalizeFilename(fileListMsg.Files[i].FileName)
+	}
 	r.files = fileListMsg.Files
 	r.rebuildFileIndex()
 	r.folderTransferKnown = false

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -17,7 +18,7 @@ import (
 
 const (
 	maxPreUploadBodyBytes = 8 * 1024 * 1024
-	maxRegisterBodyBytes  = 1 * 1024 * 1024
+	maxRegisterBodyBytes  = 64 * 1024
 	maxNonceBodyBytes     = 64 * 1024
 )
 
@@ -176,6 +177,10 @@ func (fr *FileReceiver) preUploadHandler(c fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusBadRequest)
 	}
 	if fingerprint, ok := tlsPeerFingerprint(c); ok {
+		if !strings.EqualFold(metaReq.Info.Fingerprint, fingerprint) {
+			slog.Warn("Prepare upload rejected: claimed fingerprint does not match client certificate", "remote", c.IP())
+			return c.SendStatus(fiber.StatusForbidden)
+		}
 		metaReq.Info.Fingerprint = fingerprint
 	}
 	for fileID, file := range metaReq.Files {
@@ -183,6 +188,8 @@ func (fr *FileReceiver) preUploadHandler(c fiber.Ctx) error {
 			slog.Warn("Prepare upload body rejected: negative file size", "remote", c.IP(), "fileId", fileID, "size", file.Size)
 			return c.SendStatus(fiber.StatusBadRequest)
 		}
+		file.Filename = utils.NormalizeFilename(file.Filename)
+		metaReq.Files[fileID] = file
 	}
 
 	// Filter files by extension if filter is enabled
@@ -340,16 +347,27 @@ func (fr *FileReceiver) registerHandler(c fiber.Ctx) error {
 		}
 		return c.SendStatus(400)
 	}
+	if announcement.Alias == "" || announcement.Version == "" {
+		return c.SendStatus(400)
+	}
+	fingerprintValid := true
 	if fingerprint, ok := tlsPeerFingerprint(c); ok {
-		announcement.Fingerprint = fingerprint
-		if announcement.Protocol == "" {
-			announcement.Protocol = "https"
+		if !strings.EqualFold(announcement.Fingerprint, fingerprint) {
+			slog.Warn("Ignoring register: claimed fingerprint does not match client certificate", "remote", c.IP())
+			fingerprintValid = false
+		} else {
+			announcement.Fingerprint = fingerprint
+			if announcement.Protocol == "" {
+				announcement.Protocol = "https"
+			}
 		}
 	}
 
-	// Register the discovered device
-	announcement.IP = c.IP()
-	fr.registerDiscoveredDevice(announcement)
+	// Register the discovered device only when its TLS claim matches its cert.
+	if fingerprintValid {
+		announcement.IP = c.IP()
+		fr.registerDiscoveredDevice(announcement)
+	}
 
 	// Respond with our device info
 	return c.JSON(&fr.identity)
@@ -426,6 +444,9 @@ func (fr *FileReceiver) registerV3Handler(c fiber.Ctx) error {
 			return c.SendStatus(fiber.StatusRequestEntityTooLarge)
 		}
 		slog.Error("Failed to parse v3 register request", "error", err)
+		return c.SendStatus(400)
+	}
+	if req.Alias == "" || req.Version == "" {
 		return c.SendStatus(400)
 	}
 

@@ -84,9 +84,9 @@ lua/
 
 ## Protocol
 
-- **V2 / native LocalSend 1.18.x**: protocol 2.2 over HTTP(S) + UDP multicast discovery (224.0.0.167:53317)
+- **V2 / native LocalSend 1.19.x**: protocol 2.2 over HTTP(S) + UDP multicast discovery (224.0.0.167:53317)
 - **WebRTC / LocalSend Web**: protocol 2.3 signaling + WebRTC, pinned by the interop harness to `8fd3e7f6522f2ddc7c4cb0d237bb995ed95313c0`; `REFERENCE/` is optional analysis material, never a test/runtime dependency
-- Native 1.18.x currently disables its WebRTC path; that does **not** make WebRTC optional for this project because LocalSend Web requires it
+- Native 1.19.x currently disables its WebRTC path; that does **not** make WebRTC optional for this project because LocalSend Web requires it
 - **PAIR**: Ed25519 key exchange, skips PIN for trusted devices
 - **Security**: TLS, PIN with rate limiting, nonce replay protection, constant-time compare
 
